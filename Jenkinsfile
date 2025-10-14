@@ -27,8 +27,8 @@ pipeline {
                 script {
                     withCredentials([usernamePassword(
                         credentialsId: 'dockerhub-credentials',
-                        usernameVariable: 'DOCKER_USER',
-                        passwordVariable: 'DOCKER_PASS'
+                        usernameVariable: 'env.user',
+                        passwordVariable: 'env.password'
                     )]) {
                         sh """
                             docker login -u $DOCKER_USER -p $DOCKER_PASS
