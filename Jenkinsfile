@@ -25,19 +25,15 @@ pipeline {
         stage('Push Image to Docker Hub') {
             steps {
                 script {
-                    // Using your existing dockerhub-credentials
                     withCredentials([usernamePassword(
                         credentialsId: 'dockerhub-credentials',
                         usernameVariable: 'DOCKER_USER',
                         passwordVariable: 'DOCKER_PASS'
                     )]) {
                         sh """
-                            echo "Logging into Docker Hub..."
                             docker login -u $DOCKER_USER -p $DOCKER_PASS
-                            echo "Pushing Docker images..."
                             docker push ${env.DOCKER_IMAGE_NAME}:${env.BUILD_NUMBER}
                             docker push ${env.DOCKER_IMAGE_NAME}:latest
-                            echo "Logging out from Docker Hub..."
                             docker logout
                         """
                     }
@@ -45,60 +41,36 @@ pipeline {
             }
         }
 
-        stage('Clean Deployment') {
-            steps {
-                script {
-                    // Using your existing ec2-ssh-key credentials
-                    sshagent(['ec2-ssh-key']) {
-                        sh """
-                            ssh -o StrictHostKeyChecking=no ubuntu@${env.EC2_HOST} '
-                                echo "=== Cleaning up previous deployment ===" &&
-
-                                # Stop and remove existing container
-                                docker stop my-live-site || echo "No container to stop" &&
-                                docker rm my-live-site || echo "No container to remove" &&
-
-                                # Remove dangling images to free space
-                                docker image prune -f &&
-
-                                echo "=== Cleanup completed ==="
-                            '
-                        """
-                    }
-                }
+        stage('Deploy to EC2') {
+            options {
+                timeout(time: 5, unit: 'MINUTES')
             }
-        }
-
-        stage('Deploy with Health Check') {
             steps {
                 script {
                     sshagent(['ec2-ssh-key']) {
+                        // Use a simpler SSH command without complex scripting
                         sh """
-                            ssh -o StrictHostKeyChecking=no ubuntu@${env.EC2_HOST} '
-                                echo "=== Starting new deployment ===" &&
-
-                                # Pull the latest image
-                                echo "1. Pulling latest image..." &&
-                                docker pull ${env.DOCKER_IMAGE_NAME}:latest &&
-
-                                # Run with health check and restart policy
-                                echo "2. Starting container with health monitoring..." &&
-                                docker run -d \\
-                                    --name my-live-site \\
-                                    -p 80:80 \\
-                                    --restart unless-stopped \\
-                                    --health-cmd="curl -f http://localhost/ || exit 1" \\
-                                    --health-interval=30s \\
-                                    --health-timeout=10s \\
-                                    --health-retries=3 \\
-                                    ${env.DOCKER_IMAGE_NAME}:latest &&
-
-                                # Wait for health check
-                                echo "3. Waiting for container to become healthy..." &&
-                                sleep 30 &&
-
-                                echo "=== Deployment completed ==="
-                            '
+                            ssh -o StrictHostKeyChecking=no -o ConnectTimeout=30 ubuntu@${env.EC2_HOST} "
+                                docker pull ${env.DOCKER_IMAGE_NAME}:latest
+                            "
+                        """
+                        
+                        sh """
+                            ssh -o StrictHostKeyChecking=no -o ConnectTimeout=30 ubuntu@${env.EC2_HOST} "
+                                docker stop my-live-site || true
+                            "
+                        """
+                        
+                        sh """
+                            ssh -o StrictHostKeyChecking=no -o ConnectTimeout=30 ubuntu@${env.EC2_HOST} "
+                                docker rm my-live-site || true
+                            "
+                        """
+                        
+                        sh """
+                            ssh -o StrictHostKeyChecking=no -o ConnectTimeout=30 ubuntu@${env.EC2_HOST} "
+                                docker run -d -p 80:80 --name my-live-site --restart unless-stopped ${env.DOCKER_IMAGE_NAME}:latest
+                            "
                         """
                     }
                 }
@@ -110,24 +82,13 @@ pipeline {
                 script {
                     sshagent(['ec2-ssh-key']) {
                         sh """
-                            echo "=== Verifying deployment health ==="
-
-                            # Check container status
-                            ssh -o StrictHostKeyChecking=no ubuntu@${env.EC2_HOST} '
-                                echo "1. Container status:" &&
-                                docker ps &&
-
-                                echo "2. Health status:" &&
-                                docker inspect --format="{{.State.Health.Status}}" my-live-site &&
-
-                                echo "3. Recent logs:" &&
-                                docker logs my-live-site --tail 20
-                            ' &&
-
-                            # Test the website
-                            echo "4. Testing website accessibility..." &&
-                            curl -f -s -o /dev/null -w "HTTP Status: %{http_code}\\\\n" http://${env.EC2_HOST}/ || echo "Website test failed"
+                            ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 ubuntu@${env.EC2_HOST} "
+                                docker ps | grep my-live-site
+                            "
                         """
+                        
+                        // Test the website
+                        sh "curl -s -o /dev/null -w '%{http_code}' http://${env.EC2_HOST}/ | grep 200"
                     }
                 }
             }
@@ -137,27 +98,6 @@ pipeline {
     post {
         always {
             echo "=== Pipeline execution completed ==="
-            script {
-                // Final status check
-                sshagent(['ec2-ssh-key']) {
-                    sh """
-                        ssh -o StrictHostKeyChecking=no ubuntu@${env.EC2_HOST} '
-                            echo "=== Final container status ===" &&
-                            docker ps -a --format "table {{.Names}}\\\\t{{.Status}}\\\\t{{.Ports}}" | grep -E "(my-live-site|NAMES)" &&
-                            echo "=== Recent logs ===" &&
-                            docker logs my-live-site --tail 10 2>/dev/null || echo "No logs available"
-                        '
-                    """
-                }
-            }
-        }
-        
-        success {
-            echo "🎉 Pipeline executed successfully! Your application is deployed and running."
-        }
-        
-        failure {
-            echo "❌ Pipeline failed. Check the logs above for details."
         }
     }
 }
