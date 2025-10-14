@@ -25,14 +25,22 @@ pipeline {
         stage('Push Image to Docker Hub') {
             steps {
                 script {
-                     
+                    // Using your existing dockerhub-credentials
+                    withCredentials([usernamePassword(
+                        credentialsId: 'dockerhub-credentials',
+                        usernameVariable: 'DOCKER_USER',
+                        passwordVariable: 'DOCKER_PASS'
+                    )]) {
                         sh """
+                            echo "Logging into Docker Hub..."
                             docker login -u $DOCKER_USER -p $DOCKER_PASS
+                            echo "Pushing Docker images..."
                             docker push ${env.DOCKER_IMAGE_NAME}:${env.BUILD_NUMBER}
                             docker push ${env.DOCKER_IMAGE_NAME}:latest
+                            echo "Logging out from Docker Hub..."
                             docker logout
                         """
-                    
+                    }
                 }
             }
         }
@@ -40,6 +48,7 @@ pipeline {
         stage('Clean Deployment') {
             steps {
                 script {
+                    // Using your existing ec2-ssh-key credentials
                     sshagent(['ec2-ssh-key']) {
                         sh """
                             ssh -o StrictHostKeyChecking=no ubuntu@${env.EC2_HOST} '
@@ -141,6 +150,14 @@ pipeline {
                     """
                 }
             }
+        }
+        
+        success {
+            echo "🎉 Pipeline executed successfully! Your application is deployed and running."
+        }
+        
+        failure {
+            echo "❌ Pipeline failed. Check the logs above for details."
         }
     }
 }
