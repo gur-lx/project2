@@ -25,18 +25,14 @@ pipeline {
         stage('Push Image to Docker Hub') {
             steps {
                 script {
-                    withCredentials([usernamePassword(
-                        credentialsId: 'dockerhub-credentials',
-                        usernameVariable: 'env.user',
-                        passwordVariable: 'env.password'
-                    )]) {
+                     
                         sh """
                             docker login -u $DOCKER_USER -p $DOCKER_PASS
                             docker push ${env.DOCKER_IMAGE_NAME}:${env.BUILD_NUMBER}
                             docker push ${env.DOCKER_IMAGE_NAME}:latest
                             docker logout
                         """
-                    }
+                    
                 }
             }
         }
